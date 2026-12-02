@@ -1,4 +1,4 @@
-/* Field Key: Modern Vehicle Type Classification Front-End */
+/* Vehicle Intelligence: Modern Vehicle Type Classification Front-End */
 const T = window.TREE;
 const CS = window.CLASS_STATS || {};
 const $ = id => document.getElementById(id);
@@ -343,8 +343,8 @@ if (fields && T && T.f) {
     const i = el('input');
     i.id = inputId;
     i.type = 'number';
-    i.min = 0;
-    i.step = 'any';
+    i.min = f === 'wheels' ? 2 : 0;
+    i.step = f === 'wheels' ? 1 : 'any';
     i.name = f;
     i.inputMode = 'decimal';
     i.autocomplete = 'off';
@@ -564,7 +564,7 @@ if ($('copyBtn')) {
     if (!lastClassification) return;
     const d = lastClassification, conf = Math.round((d.probabilities[d.prediction] || 0) * 100);
     const specStr = T.f.map(f => `${L[f][0]}: ${d.specs[f]}${L[f][1]}`).join(', ');
-    const txt = `Vehicle Classifier: ${d.prediction} (${conf}% confidence)\nSpecifications: ${specStr}`;
+    const txt = `Vehicle Intelligence: ${d.prediction} (${conf}% confidence)\nSpecifications: ${specStr}`;
     navigator.clipboard.writeText(txt).then(() => toast('Summary copied to clipboard!')).catch(() => toast('Copy failed'));
   });
 }
@@ -577,7 +577,7 @@ if ($('downloadBtn')) {
     const c = cv.getContext('2d');
     c.fillStyle = '#07101f'; c.fillRect(0, 0, 620, 420);
     c.strokeStyle = '#18324c'; c.lineWidth = 4; c.strokeRect(2, 2, 616, 416);
-    c.fillStyle = '#38bdf8'; c.font = '700 14px Onest,sans-serif'; c.fillText('FIELD KEY VEHICLE CLASSIFIER', 35, 45);
+    c.fillStyle = '#38bdf8'; c.font = '700 14px Onest,sans-serif';     c.fillText('VEHICLE INTELLIGENCE', 35, 45);
     const ic = V_ICONS[d.prediction] || '🚗';
     c.fillStyle = '#ffffff'; c.font = '800 42px Onest,sans-serif'; c.fillText(`${ic} ${d.prediction}`, 35, 105);
     c.fillStyle = conf > 80 ? '#4ade80' : conf > 50 ? '#facc15' : '#f87171';
@@ -678,9 +678,10 @@ if ($('key')) {
       out.innerHTML = `<p class="em er">Every field requires a valid number (0 or greater).</p>`;
       return;
     }
-    if (Number(x.wheels) < 1) {
+    const wheelCount = Number(x.wheels);
+    if (![2, 3, 4, 6, 8, 10, 12].includes(wheelCount)) {
       if (inputs[0]) inputs[0].classList.add('bad');
-      out.innerHTML = `<p class="em er">A road vehicle requires at least 1 wheel.</p>`;
+      out.innerHTML = `<p class="em er">Wheel count must be 2, 3, 4, 6, 8, 10, or 12.</p>`;
       return;
     }
     lastClassification = { specs: Object.assign({}, x), probabilities: null, prediction: null };
@@ -722,18 +723,39 @@ if ($('randomBtn')) {
   $('randomBtn').addEventListener('click', () => {
     const pick = a => a[Math.floor(Math.random() * a.length)];
     const rf = (lo, hi) => Math.round((lo + Math.random() * (hi - lo)) * 100) / 100;
-    const vals = [
-      pick([2, 3, 4, 6, 10]),
-      rf(1.7, 12.5),
-      rf(0.7, 2.5),
-      rf(1.0, 3.6),
-      Math.round(rf(120, 12000)),
-      Math.round(rf(100, 7000)),
-      pick([1, 2, 4, 5, 7, 15, 30, 45]),
-      Math.round(rf(50, 240))
+    const profiles = [
+      [2, 2.05, 0.78, 1.16, 185, 280, 2, 145],
+      [2, 1.82, 0.70, 1.16, 112, 125, 2, 85],
+      [3, 2.85, 1.30, 1.76, 365, 220, 3, 58],
+      [4, 4.35, 1.74, 1.48, 1250, 1550, 5, 180],
+      [4, 4.75, 1.90, 1.82, 1950, 2450, 7, 190],
+      [4, 5.45, 1.92, 1.84, 2250, 2800, 4, 150],
+      [4, 5.25, 1.98, 2.32, 2650, 2550, 10, 135],
+      [4, 3.75, 2.05, 2.52, 3600, 3200, 1, 35],
+      [8, 9.50, 2.50, 3.40, 11000, 6000, 2, 90],
+      [6, 11.50, 2.50, 3.30, 12000, 6500, 48, 95]
     ];
+    const base = pick(profiles);
+    const jitter = [
+      (v) => v,
+      (v) => rf(v * 0.94, v * 1.06),
+      (v) => rf(v * 0.96, v * 1.04),
+      (v) => rf(v * 0.94, v * 1.06),
+      (v) => Math.round(rf(v * 0.88, v * 1.12)),
+      (v) => Math.round(rf(v * 0.88, v * 1.12)),
+      (v) => v,
+      (v) => Math.round(rf(v * 0.90, v * 1.10))
+    ];
+    const vals = base.map((value, index) => jitter[index](value));
+
     document.querySelectorAll('[data-s]').forEach(btn => btn.classList.remove('active'));
-    vals.forEach((v, i) => { if (inputs[i]) { inputs[i].value = v; inputs[i].classList.remove('bad'); } });
+    vals.forEach((v, i) => {
+      if (inputs[i]) {
+        inputs[i].value = v;
+        inputs[i].classList.remove('bad');
+        updateRangeHint(inputs[i]);
+      }
+    });
     $('key').requestSubmit();
     toast('Generated surprise specifications!');
   });
@@ -1037,9 +1059,9 @@ addEventListener('resize', () => { count(); chrome(); });
 
   const CONFIG = {
     wheels: { min: 2, max: 12, step: 1, round: 0 },
-    length_m: { min: 1.5, max: 14.0, step: 0.1, round: 2 },
-    width_m: { min: 0.6, max: 2.8, step: 0.05, round: 2 },
-    height_m: { min: 1.0, max: 4.0, step: 0.05, round: 2 },
+    length_m: { min: 1.5, max: 14.0, step: 0.01, round: 2 },
+    width_m: { min: 0.6, max: 2.8, step: 0.01, round: 2 },
+    height_m: { min: 1.0, max: 4.0, step: 0.01, round: 2 },
     weight_kg: { min: 80, max: 20000, step: 25, round: 0 },
     engine_cc: { min: 50, max: 9500, step: 25, round: 0 },
     seating_capacity: { min: 1, max: 65, step: 1, round: 0 },
@@ -1053,6 +1075,43 @@ addEventListener('resize', () => { count(); chrome(); });
   let numInputs = [];
   let fieldWraps = [];
   let diffPills = [];
+
+  const WHEEL_OPTIONS = [2, 3, 4, 6, 8, 10, 12];
+
+  function getNearestWheelCount(value) {
+    return WHEEL_OPTIONS.reduce((nearest, option) =>
+      Math.abs(option - value) < Math.abs(nearest - value) ? option : nearest
+    , WHEEL_OPTIONS[0]);
+  }
+
+  function validateSensitivityValues(x) {
+    const wheels = Number(x.wheels);
+    if (!WHEEL_OPTIONS.includes(wheels)) {
+      return 'Wheel count must be 2, 3, 4, 6, 8, 10, or 12.';
+    }
+    if (wheels === 2 && Number(x.seating_capacity) > 2) {
+      return 'Two-wheel vehicles can have no more than 2 seats.';
+    }
+    if (wheels === 3 && Number(x.seating_capacity) > 4) {
+      return 'Three-wheel vehicles can have no more than 4 seats.';
+    }
+    if (wheels === 4 && Number(x.seating_capacity) > 14) {
+      return 'Four-wheel vehicles in this system can have no more than 14 seats.';
+    }
+    if (wheels === 2 && (Number(x.length_m) > 3.5 || Number(x.height_m) > 2 || Number(x.weight_kg) > 1000 || Number(x.engine_cc) > 1500)) {
+      return 'Two-wheel values must match a Bike or Scooter profile.';
+    }
+    if (wheels === 3 && (Number(x.length_m) > 3.5 || Number(x.height_m) > 2.1 || Number(x.weight_kg) > 1000 || Number(x.engine_cc) > 1000)) {
+      return 'Three-wheel values must match an Auto-Rickshaw profile.';
+    }
+    if (wheels === 4 && (Number(x.length_m) > 6.3 || Number(x.height_m) > 3 || Number(x.weight_kg) > 6200)) {
+      return 'Four-wheel values must match a Car, SUV, Pickup, Van, or Tractor profile.';
+    }
+    if ([6, 8, 10, 12].includes(wheels) && (Number(x.length_m) < 7 || Number(x.height_m) < 3 || Number(x.weight_kg) < 6500)) {
+      return 'Six-or-more-wheel values must match a Truck or Bus profile.';
+    }
+    return '';
+  }
 
   function syncModifiedIndicators() {
     T.f.forEach((f, idx) => {
@@ -1132,6 +1191,9 @@ addEventListener('resize', () => { count(); chrome(); });
     rangeInp.setAttribute('aria-label', L[f][0] + ' slider');
 
     rangeInp.addEventListener('input', () => {
+      if (f === 'wheels') {
+        rangeInp.value = getNearestWheelCount(Number(rangeInp.value));
+      }
       numInp.value = rangeInp.value;
       syncModifiedIndicators();
       debouncedPredict();
@@ -1141,7 +1203,9 @@ addEventListener('resize', () => { count(); chrome(); });
       let v = Number(numInp.value);
       if (isNaN(v)) return;
       v = Math.max(cfg.min, Math.min(cfg.max, v));
+      if (f === 'wheels') v = getNearestWheelCount(v);
       rangeInp.value = v;
+      numInp.value = Number(rangeInp.value).toFixed(cfg.round);
       syncModifiedIndicators();
       debouncedPredict();
     });
@@ -1218,6 +1282,20 @@ addEventListener('resize', () => { count(); chrome(); });
       }
     });
 
+    const validationError = validateSensitivityValues(x);
+    if (validationError) {
+      sr.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
+          <small style="color:rgba(255,255,255,.5);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Invalid Vehicle Profile</small>
+          <span style="font-size:.72rem;font-weight:700;color:#fca5a5">NO PREDICTION</span>
+        </div>
+        <div class="sens-status-note" style="border-left-color:#f87171;margin-top:1rem">
+          <strong>Profile rejected:</strong> ${validationError}
+        </div>
+      `;
+      return;
+    }
+
     try {
       const res = await fetch('/predict', {
         method: 'POST',
@@ -1225,7 +1303,18 @@ addEventListener('resize', () => { count(); chrome(); });
         body: JSON.stringify(x)
       });
       const d = await res.json();
-      if (!res.ok) return;
+      if (!res.ok) {
+        sr.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:.5rem">
+            <small style="color:rgba(255,255,255,.5);font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em">Invalid Vehicle Profile</small>
+            <span style="font-size:.72rem;font-weight:700;color:#fca5a5">NO PREDICTION</span>
+          </div>
+          <div class="sens-status-note" style="border-left-color:#f87171;margin-top:1rem">
+            <strong>Profile rejected:</strong> ${d.error || 'The selected values do not describe a supported vehicle.'}
+          </div>
+        `;
+        return;
+      }
 
       const conf = d.probabilities[d.prediction] || 0;
       const ic = V_ICONS[d.prediction] || '🚗';
@@ -1278,7 +1367,13 @@ addEventListener('resize', () => { count(); chrome(); });
         prWrap.append(r);
         requestAnimationFrame(() => requestAnimationFrame(() => b.style.width = (v * 100) + '%'));
       });
-    } catch (e) {}
+    } catch (e) {
+      sr.innerHTML = `
+        <div class="sens-status-note" style="border-left-color:#f87171">
+          <strong>Prediction unavailable:</strong> The server could not process this vehicle profile.
+        </div>
+      `;
+    }
   }
 })();
 

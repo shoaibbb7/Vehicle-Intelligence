@@ -67,6 +67,18 @@ LABELS = {
     "max_speed_kmh": ("Top speed", " km/h"),
 }
 
+ALLOWED_CLASSES_BY_WHEELS = {
+    2: {"Bike", "Scooter"},
+    3: {"Auto-Rickshaw"},
+    4: {"Car", "SUV", "Pickup", "Van", "Tractor"},
+    6: {"Truck", "Bus"},
+    8: {"Truck", "Bus"},
+    10: {"Truck"},
+    12: {"Truck"},
+}
+
+ALLOWED_WHEEL_COUNTS = set(ALLOWED_CLASSES_BY_WHEELS)
+
 
 def count_training_rows():
     try:
@@ -150,17 +162,64 @@ def validate_vehicle(data):
         return None, "Values must be finite numbers."
     if any(v < 0 for v in row.values()):
         return None, "Values cannot be negative."
-    if row["wheels"] < 1:
-        return None, "A vehicle needs at least 1 wheel."
+    wheels = row["wheels"]
+    if not float(wheels).is_integer():
+        return None, "Wheel count must be a whole number."
+    wheels = int(wheels)
+    row["wheels"] = wheels
+    if wheels not in ALLOWED_WHEEL_COUNTS:
+        return None, "Wheel count must be 2, 3, 4, 6, 8, 10, or 12."
+    if row["seating_capacity"] < 1:
+        return None, "A vehicle needs at least 1 seat."
+
+    seats = row["seating_capacity"]
+    if wheels == 2 and seats > 2:
+        return None, "Two-wheel vehicles can only be Bike or Scooter and support at most 2 seats."
+    if wheels == 3 and seats > 4:
+        return None, "Three-wheel vehicles must be Auto-Rickshaw vehicles with at most 4 seats."
+    if wheels == 4 and seats > 14:
+        return None, "Four-wheel vehicles in this system support at most 14 seats."
+    if wheels == 2 and (row["length_m"] > 3.5 or row["height_m"] > 2.0 or row["weight_kg"] > 1000 or row["engine_cc"] > 1500):
+        return None, "These dimensions do not match a two-wheel Bike or Scooter."
+    if wheels == 3 and (row["length_m"] > 3.5 or row["height_m"] > 2.1 or row["weight_kg"] > 1000 or row["engine_cc"] > 1000):
+        return None, "These dimensions do not match a three-wheel Auto-Rickshaw."
+    if wheels == 4 and (row["length_m"] > 6.3 or row["height_m"] > 3.0 or row["weight_kg"] > 6200):
+        return None, "These dimensions do not match a four-wheel Car, SUV, Pickup, Van, or Tractor."
+    if wheels in {6, 8, 10, 12} and (row["length_m"] < 7.0 or row["height_m"] < 3.0 or row["weight_kg"] < 6500):
+        return None, "Six-or-more-wheel vehicles must match the dimensions and weight of a Truck or Bus."
+    if wheels in {6, 8, 10, 12} and seats > 3 and seats < 28:
+        return None, "Six-or-more-wheel vehicles must be a 2–3 seat Truck or a 28–65 seat Bus."
+    if wheels in {6, 8, 10, 12} and seats > 65:
+        return None, "Bus seating cannot exceed 65 seats."
     return row, None
 
 
 def predict_one(row):
     """Run prediction on a validated row dict. Returns result dict."""
     X = pd.DataFrame([row], columns=FEATURES)
-    prediction = str(model.predict(X)[0])
-    probs = {str(c): round(float(p), 3)
-             for c, p in zip(model.classes_, model.predict_proba(X)[0])}
+    raw_probs = {
+        str(c): float(p)
+        for c, p in zip(model.classes_, model.predict_proba(X)[0])
+    }
+    allowed = ALLOWED_CLASSES_BY_WHEELS[int(row["wheels"])]
+    feasible_probs = {
+        cls: probability
+        for cls, probability in raw_probs.items()
+        if cls in allowed
+    }
+    if feasible_probs:
+        feasible_total = sum(feasible_probs.values())
+        if feasible_total > 0:
+            prediction = max(feasible_probs, key=feasible_probs.get)
+            raw_probs = {
+                cls: probability / feasible_total
+                for cls, probability in feasible_probs.items()
+            }
+        else:
+            prediction = str(model.predict(X)[0])
+    else:
+        prediction = str(model.predict(X)[0])
+    probs = {str(c): round(float(p), 3) for c, p in raw_probs.items()}
     return {"prediction": prediction, "probabilities": probs, "path": explain_path(X)}
 
 
@@ -290,12 +349,12 @@ def sitemap_xml():
 
 @app.route("/llms.txt")
 def llms_txt():
-    content = f"""# Field Key Vehicle Classifier
+    content = f"""# Vehicle Intelligence
 
 > An educational vehicle-classification web application with an explainable Decision Tree model.
 
 ## Pages
-- [Vehicle classifier]({app.config['SITE_URL']}/): Interactive vehicle-type classification and model analysis.
+- [Vehicle Intelligence]({app.config['SITE_URL']}/): Interactive vehicle-type classification and model analysis.
 
 ## Notes
 - Predictions use numeric vehicle specifications and are educational estimates, not authoritative vehicle records.
@@ -439,13 +498,20 @@ def predict_csv():
         return jsonify(error="CSV feature values must be finite numbers."), 400
     if (X < 0).any().any():
         return jsonify(error="CSV feature values cannot be negative."), 400
-    if (X["wheels"] < 1).any():
-        return jsonify(error="A vehicle needs at least 1 wheel."), 400
+    if not (X["wheels"].apply(lambda value: float(value).is_integer())).all():
+        return jsonify(error="Wheel count must be a whole number."), 400
+    if not X["wheels"].isin([2, 3, 4, 6, 8, 10, 12]).all():
+        return jsonify(error="Wheel count must be 2, 3, 4, 6, 8, 10, or 12."), 400
+
+    for index, row in enumerate(X.to_dict(orient="records")):
+        _row, err = validate_vehicle(row)
+        if err:
+            return jsonify(error=f"Row {index + 1}: {err}"), 400
 
     # Predictions
-    preds = model.predict(X)
-    probs = model.predict_proba(X)
-    confidences = [round(float(max(p)), 3) for p in probs]
+    prediction_results = [predict_one(row) for row in X.to_dict(orient="records")]
+    preds = [result["prediction"] for result in prediction_results]
+    confidences = [result["probabilities"][result["prediction"]] for result in prediction_results]
 
     df_out = df.copy()
     df_out["predicted_type"] = [str(p) for p in preds]
